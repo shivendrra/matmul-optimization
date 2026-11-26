@@ -9,3 +9,15 @@ omp_num_procs,6
 omp_proc_bind,unset
 omp_places,unset
 seed,42/1337
+peak_fma_gflops_t1,122.29
+triad_gbs_t1,16.11
+peak_fma_gflops_t2,238.51
+triad_gbs_t2,19.17
+peak_fma_gflops_t3,342.86
+triad_gbs_t3,18.30
+peak_fma_gflops_t4,431.46
+triad_gbs_t4,18.30
+peak_fma_gflops_t5,470.59
+triad_gbs_t5,18.30
+peak_fma_gflops_t6,626.09
+triad_gbs_t6,18.30
