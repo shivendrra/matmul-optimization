@@ -1,5 +1,5 @@
-// gcc -O3 -fopenmp -mavx2 -mfma -std=c11 -o test test.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c -lm
-// ./test.exe
+// gcc -O3 -fopenmp -mavx2 -mfma -std=c11 -o test_runtime test_runtime.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c -lm
+// ./test_runtim.exe
 
 #include <stdio.h>
 #include <stdlib.h>
