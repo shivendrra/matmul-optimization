@@ -3,7 +3,7 @@ compiled,Nov 27 2026 00:28:59
 compiler,14.2.0
 build_flags,unknown
 git_hash,unknown
-cpu,AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD
+cpu,"AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD"
 omp_max_threads,6
 omp_num_procs,6
 omp_proc_bind,unset
