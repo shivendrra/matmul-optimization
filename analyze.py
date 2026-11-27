@@ -91,13 +91,15 @@ fig.savefig(R / "fig_gflops_vs_size.png", dpi=200, bbox_inches="tight"); plt.clo
 
 # 2. block-size sweep for block-parametrised kernels, with IQR bars
 hb = df[(df.block > 0) & (df.threads == maxthr) & df.square]
+if len(hb):   # packed kernel also sweeps mc (aux column): keep the best mc per (N, block)
+    hb = hb.loc[hb.groupby(["method", "N", "block"]).gflops_median.idxmax()]
 if len(hb):
     meths = sorted(hb.method.unique())
     fig, axes = plt.subplots(1, len(meths), figsize=(6 * len(meths), 5), squeeze=False)
     for ax, m in zip(axes[0], meths):
         for n, g in hb[hb.method == m].groupby("N"):
             g = g.sort_values("block")
-            y_lo = np.maximum(g.gflops_median - g.g_lo, 0)
+            y_lo = np.maximum(g.gflops_median - g.g_lo, 0)   # median can fall outside the IQR-derived interval -> clip
             y_hi = np.maximum(g.g_hi - g.gflops_median, 0)
             ax.errorbar(g.block, g.gflops_median, yerr=[y_lo, y_hi], marker="o", capsize=2, label=f"N={n}")
         ax.set_xscale("log", base=2); ax.legend(fontsize=7)

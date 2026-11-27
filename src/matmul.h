@@ -37,5 +37,7 @@ void simd_transpose_matmul_blocked(float* a, float* b, float* out, int* shape_a,
 void openmp_transpose_matmul(float* a, float* b, float* out, int* shape_a, int* shape_b);
 void blocked_transpose_matmul(float* a, float* b, float* out, int* shape_a, int* shape_b);
 void hybrid_transposed_matmul(float* a, float* b, float* out, int* shape_a, int* shape_b);
+void hybrid_parallel_matmul_impl(float* a, float* b, float* out, int* shape_a, int* shape_b, int block_size);
+void hybrid_transposed_matmul_impl(float* a, float* b, float* out, int* shape_a, int* shape_b, int block_size);
 
 #endif  //!__MATMUL__H__

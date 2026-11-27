@@ -1,7 +1,7 @@
 // bench.c - reproducible benchmark + correctness harness for the matmul kernels
 //
 // Build:
-//   gcc -O3 -march=native -fopenmp -std=gnu11 -o bench bench.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c -lm
+// gcc -O3 -march=native -fopenmp -std=gnu11 -o bench bench.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c src/kernels/packed.c -lm
 //   (optional OpenBLAS reference: add -DUSE_BLAS -lopenblas)
 //
 // Examples:
@@ -20,13 +20,31 @@
 #include <float.h>
 #include <limits.h>
 #include <omp.h>
+#include <time.h>
 #include <immintrin.h>
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include <direct.h>
 #define MKDIR(p) _mkdir(p)
 #else
 #include <sys/stat.h>
 #define MKDIR(p) mkdir(p, 0755)
+#endif
+// High-resolution monotonic timer. now() on MinGW only ticks every 1 ms, which made every
+// sub-10 ms measurement in the first run meaningless (t_median = 0 -> inf GFLOPS).
+#ifdef _WIN32
+static double now(void) {
+  static LARGE_INTEGER f; LARGE_INTEGER c;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return (double)c.QuadPart / (double)f.QuadPart;
+}
+#define TIMER_NAME "QueryPerformanceCounter"
+#else
+static double now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + 1e-9 * ts.tv_nsec; }
+#define TIMER_NAME "clock_gettime(CLOCK_MONOTONIC)"
 #endif
 #ifdef USE_BLAS
 #include <cblas.h>
@@ -36,9 +54,11 @@ extern void openblas_set_num_threads(int);
 // block-parametrised kernels (defined in your .c files, not declared in matmul.h)
 void hybrid_parallel_matmul_impl(float*, float*, float*, int*, int*, int);
 void hybrid_transposed_matmul_impl(float*, float*, float*, int*, int*, int);
+void packed_matmul_impl(float*, float*, float*, int*, int*, int, int);
 
 typedef void (*fn5)(float*, float*, float*, int*, int*);
 typedef void (*fn6)(float*, float*, float*, int*, int*, int);
+typedef void (*fn7)(float*, float*, float*, int*, int*, int, int);   // (kc, mc)
 
 typedef struct {
   const char* name;
@@ -46,6 +66,7 @@ typedef struct {
   fn6 f6;      // block-parametrised variant (if non-NULL it is used)
   int parallel;  // 1 = honours omp thread count
   int max_dim;   // skip when max(M,K,N) > max_dim (unless --full)
+  fn7 f7;        // (kc, mc)-parametrised variant: block column = kc, aux column = mc
 } Kernel;
 
 static void naive_wrap(float* a, float* b, float* o, int* sa, int* sb) { naive_matmul(a, b, o, sa, sb, 2, 0, 0); }
@@ -67,20 +88,22 @@ static const Kernel KERNELS[] = {
   {"openmp_transpose",              openmp_transpose_matmul,       NULL, 1, INT_MAX},
   {"blocked_transpose",             blocked_transpose_matmul,      NULL, 0, INT_MAX},
   {"hybrid_transposed",             NULL, hybrid_transposed_matmul_impl, 1, INT_MAX},
+  {"packed",                        NULL, NULL,                    1, INT_MAX, packed_matmul_impl},
 #ifdef USE_BLAS
   {"openblas",                      blas_wrap,                     NULL, 1, INT_MAX},
 #endif
 };
 #define NK ((int)(sizeof(KERNELS) / sizeof(KERNELS[0])))
-static int uses_block(const Kernel* k) { return k->f6 != NULL; }
+static int uses_block(const Kernel* k) { return k->f6 != NULL || k->f7 != NULL; }
 
 typedef struct {
   int sizes[32]; int nsizes;
   int shapes[32][3]; int nshapes;   // explicit MxKxN
   int rect;
   int blocks[16]; int nblocks;
+  int kcs[16]; int nkc; int mcs[16]; int nmc;   // packed kernel sweep
   int threads[16]; int nthreads;
-  int warmup, minreps, maxreps; double mintime, maxtime;
+  int warmup, minreps, maxreps; double mintime, maxtime, minsample;
   int full, noref, nopeak, selftest;
   const char* out; const char* git; const char* flags; const char* only;
 } Opts;
@@ -129,7 +152,7 @@ static Err check_output(const float* C, const double* ref, size_t MN, int K) {
 static int cmp_d(const void* a, const void* b) { double x = *(const double*)a, y = *(const double*)b; return (x > y) - (x < y); }
 
 #define MAXREPS 200
-#define CALL() do { if (k->f6) k->f6(A, B, C, sa, sb, block); else k->f5(A, B, C, sa, sb); } while (0)
+#define CALL() do { if (k->f7) k->f7(A, B, C, sa, sb, block, aux); else if (k->f6) k->f6(A, B, C, sa, sb, block); else k->f5(A, B, C, sa, sb); } while (0)
 
 static void set_threads(int t) {
   omp_set_num_threads(t);
@@ -138,7 +161,7 @@ static void set_threads(int t) {
 #endif
 }
 
-static void run_case(FILE* csv, const Kernel* k, int threads, int block, int M, int K, int N,
+static void run_case(FILE* csv, const Kernel* k, int threads, int block, int aux, int M, int K, int N,
                      float* A, float* B, float* C, const double* ref, const Opts* o) {
   int sa[2] = {M, K}, sb[2] = {K, N};
   size_t MN = (size_t)M * N;
@@ -152,13 +175,20 @@ static void run_case(FILE* csv, const Kernel* k, int threads, int block, int M, 
 
   for (int w = 1; w < o->warmup; w++) CALL();
 
+  // each timed sample runs the kernel `iters` times so that a sample lasts >= minsample (default 10 ms);
+  // keeps the relative timer error negligible even for tiny matrices.
+  double tc = now(); CALL(); tc = now() - tc;
+  int iters = 1;
+  if (tc < o->minsample) { iters = (int)(o->minsample / (tc > 1e-7 ? tc : 1e-7)) + 1; if (iters > 2000) iters = 2000; }
+
   double ts[MAXREPS]; int n = 0; double total = 0;
   int maxreps = o->maxreps < MAXREPS ? o->maxreps : MAXREPS;
   while (n < maxreps && (n < o->minreps || total < o->mintime)) {
-    double t0 = omp_get_wtime();
-    CALL();
-    double dt = omp_get_wtime() - t0;
-    ts[n++] = dt; total += dt;
+    double t0 = now();
+    for (int it = 0; it < iters; it++) CALL();
+    double el = now() - t0;
+    double dt = el / iters;
+    ts[n++] = dt; total += el;
     if (n >= 3 && total > o->maxtime) break;   // very slow kernels: stop after 3 reps
   }
   double sorted[MAXREPS]; memcpy(sorted, ts, n * sizeof(double));
@@ -172,11 +202,11 @@ static void run_case(FILE* csv, const Kernel* k, int threads, int block, int M, 
   double p25 = sorted[(int)(0.25 * (n - 1))], p75 = sorted[(int)(0.75 * (n - 1) + 0.5)];
   double flops = 2.0 * M * K * N;
 
-  fprintf(csv, "%s,%d,%d,%d,%d,%d,%d,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.4f,%.4f,%.3e,%.3e,%.4f,%ld,%d\n",
+  fprintf(csv, "%s,%d,%d,%d,%d,%d,%d,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.4f,%.4f,%.3e,%.3e,%.4f,%ld,%d,%d\n",
           k->name, threads, block, M, K, N, n, sorted[0], med, mean, sd, p25, p75,
-          flops / med / 1e9, flops / sorted[0] / 1e9, e.rel_fro, e.max_abs, e.ratio, e.nonfinite, e.pass);
+          flops / med / 1e9, flops / sorted[0] / 1e9, e.rel_fro, e.max_abs, e.ratio, e.nonfinite, e.pass, aux);
   fflush(csv);
-  printf("  %-24s thr=%d blk=%-4d %9.3f ms  %8.2f GFLOPS  err/Ku=%.3f %s\n", k->name, threads, block,
+  printf("  %-24s thr=%d blk=%-4d aux=%-4d %9.3f ms  %8.2f GFLOPS  err/Ku=%.3f %s\n", k->name, threads, block, aux,
          med * 1e3, flops / med / 1e9, e.ratio, e.pass ? "" : "  <-- FAIL");
 }
 
@@ -187,11 +217,11 @@ static void fill(float* p, size_t n, uint64_t seed) { RNG r; rng_state(&r, seed)
 static void transpose_probe(FILE* csv, const float* B, float* BT, int K, int N, int reps) {
   double best = 1e30;
   for (int r = 0; r < reps; r++) {
-    double t0 = omp_get_wtime();
+    double t0 = now();
     for (int i = 0; i < K; i++) for (int j = 0; j < N; j++) BT[(size_t)j * K + i] = B[(size_t)i * N + j];
-    double dt = omp_get_wtime() - t0; if (dt < best) best = dt;
+    double dt = now() - t0; if (dt < best) best = dt;
   }
-  fprintf(csv, "_transpose_serial,1,0,0,%d,%d,%d,%.9f,%.9f,%.9f,0,%.9f,%.9f,0,0,0,0,0,0,1\n", K, N, reps, best, best, best, best, best);
+  fprintf(csv, "_transpose_serial,1,0,0,%d,%d,%d,%.9f,%.9f,%.9f,0,%.9f,%.9f,0,0,0,0,0,0,1,0\n", K, N, reps, best, best, best, best, best);
 }
 
 // ---------------------------------------------------------------- machine ceilings
@@ -199,7 +229,7 @@ static volatile float g_sink;
 
 static double peak_fma_gflops(int threads) {
   const long iters = 100000000L;
-  double t0 = omp_get_wtime();
+  double t0 = now();
   #pragma omp parallel num_threads(threads)
   {
     __m256 acc[12]; __m256 x = _mm256_set1_ps(1.0000001f), y = _mm256_set1_ps(0.9999999f);
@@ -211,7 +241,7 @@ static double peak_fma_gflops(int threads) {
     #pragma omp critical
     g_sink += s;
   }
-  double dt = omp_get_wtime() - t0;
+  double dt = now() - t0;
   return (double)threads * iters * 12 * 8 * 2 / dt / 1e9;
 }
 
@@ -223,10 +253,10 @@ static double triad_gbs(int threads) {
   for (long i = 0; i < (long)n; i++) { a[i] = 0; b[i] = 1; c[i] = 2; }
   double best = 0;
   for (int r = 0; r < 5; r++) {
-    double t0 = omp_get_wtime();
+    double t0 = now();
     #pragma omp parallel for num_threads(threads) schedule(static)
     for (long i = 0; i < (long)n; i++) a[i] = b[i] + 3.0f * c[i];
-    double dt = omp_get_wtime() - t0;
+    double dt = now() - t0;
     double gbs = 12.0 * n / dt / 1e9; if (gbs > best) best = gbs;
   }
   g_sink += a[n / 2];
@@ -267,6 +297,7 @@ static void write_meta(const Opts* o) {
   fprintf(m, "omp_proc_bind,%s\n", pb ? pb : "unset");
   fprintf(m, "omp_places,%s\n", pl ? pl : "unset");
   fprintf(m, "seed,42/1337\n");
+  fprintf(m, "timer,%s\n", TIMER_NAME);
   if (!o->nopeak) {
     int maxt = omp_get_max_threads();
     printf("Measuring FMA peak and memory bandwidth...\n");
@@ -297,15 +328,17 @@ static int selftest(void) {
     for (int ki = 0; ki < NK; ki++) {
       const Kernel* k = &KERNELS[ki];
       int nb = uses_block(k) ? 3 : 1;
-      for (int bi = 0; bi < nb; bi++) {
-        int block = uses_block(k) ? BL[bi] : 0;
+      for (int bi = 0; bi < nb * (k->f7 ? 3 : 1); bi++) {
+        static const int AUXL[] = {6, 30, 96};
+        int block = uses_block(k) ? BL[bi % 3] : 0;
+        int aux = k->f7 ? AUXL[bi / 3] : 0;
         set_threads(thr);
         for (size_t i = 0; i < (size_t)M * N; i++) C[i] = NAN;
         CALL();
         Err e = check_output(C, R, (size_t)M * N, K);
         total++;
-        if (!e.pass) { fails++; printf("FAIL %-24s blk=%-3d  %dx%d @ %dx%d  rel_fro=%.2e nonfinite=%ld ratio=%.3f\n",
-                                       k->name, block, M, K, K, N, e.rel_fro, e.nonfinite, e.ratio); }
+        if (!e.pass) { fails++; printf("FAIL %-24s blk=%-3d  %dx%d @ %dx%d  rel_fro=%.2e nonfinite=%ld ratio=%.3f (aux=%d)\n",
+                                       k->name, block, M, K, K, N, e.rel_fro, e.nonfinite, e.ratio, aux); }
       }
     }
     aligned_free(A); aligned_free(B); aligned_free(C); free(R);
@@ -317,20 +350,23 @@ static int selftest(void) {
 // ---------------------------------------------------------------- main
 int main(int argc, char** argv) {
   Opts o; memset(&o, 0, sizeof o);
-  o.warmup = 2; o.minreps = 5; o.maxreps = 30; o.mintime = 0.5; o.maxtime = 60;
+  o.warmup = 2; o.minreps = 5; o.maxreps = 30; o.mintime = 0.5; o.maxtime = 60; o.minsample = 0.01;
   o.out = "results/bench.csv";
   int dflt_sizes[] = {127, 256, 511, 512, 1000, 1024, 1025, 2048, 3072};
-  int dflt_blocks[] = {16, 32, 64, 128};
+  int dflt_blocks[] = {8, 16, 32, 64, 128};
   for (int i = 1; i < argc; i++) {
     const char* a = argv[i]; const char* v = (i + 1 < argc) ? argv[i + 1] : "";
     if (!strcmp(a, "--sizes")) { o.nsizes = parse_list(v, o.sizes, 32); i++; }
     else if (!strcmp(a, "--blocks")) { o.nblocks = parse_list(v, o.blocks, 16); i++; }
+    else if (!strcmp(a, "--kc")) { o.nkc = parse_list(v, o.kcs, 16); i++; }
+    else if (!strcmp(a, "--mc")) { o.nmc = parse_list(v, o.mcs, 16); i++; }
     else if (!strcmp(a, "--threads")) { o.nthreads = parse_list(v, o.threads, 16); i++; }
     else if (!strcmp(a, "--shape")) { int t[3]; if (parse_list(v, t, 3) == 3 || sscanf(v, "%dx%dx%d", &t[0], &t[1], &t[2]) == 3) { memcpy(o.shapes[o.nshapes++], t, sizeof t); } i++; }
     else if (!strcmp(a, "--warmup")) { o.warmup = atoi(v); i++; }
     else if (!strcmp(a, "--minreps")) { o.minreps = atoi(v); i++; }
     else if (!strcmp(a, "--maxreps")) { o.maxreps = atoi(v); i++; }
     else if (!strcmp(a, "--mintime")) { o.mintime = atof(v); i++; }
+    else if (!strcmp(a, "--minsample")) { o.minsample = atof(v); i++; }
     else if (!strcmp(a, "--maxtime")) { o.maxtime = atof(v); i++; }
     else if (!strcmp(a, "--out")) { o.out = v; i++; }
     else if (!strcmp(a, "--git")) { o.git = v; i++; }
@@ -345,7 +381,9 @@ int main(int argc, char** argv) {
   }
   if (o.selftest) return selftest();
   if (!o.nsizes && !o.nshapes) { memcpy(o.sizes, dflt_sizes, sizeof dflt_sizes); o.nsizes = sizeof(dflt_sizes) / sizeof(int); }
-  if (!o.nblocks) { memcpy(o.blocks, dflt_blocks, sizeof dflt_blocks); o.nblocks = 4; }
+  if (!o.nkc) { int d[] = {128, 256, 512}; memcpy(o.kcs, d, sizeof d); o.nkc = 3; }
+  if (!o.nmc) { int d[] = {48, 96, 192}; memcpy(o.mcs, d, sizeof d); o.nmc = 3; }
+  if (!o.nblocks) { memcpy(o.blocks, dflt_blocks, sizeof dflt_blocks); o.nblocks = 5; }
   if (!o.nthreads) {
     int mx = omp_get_max_threads(); o.threads[0] = 1; o.nthreads = 1;
     for (int t = 2; t < mx; t *= 2) o.threads[o.nthreads++] = t;
@@ -357,7 +395,7 @@ int main(int argc, char** argv) {
   write_meta(&o);
   FILE* csv = fopen(o.out, "w");
   if (!csv) { fprintf(stderr, "cannot open %s\n", o.out); return 1; }
-  fprintf(csv, "method,threads,block,M,K,N,reps,t_min,t_median,t_mean,t_std,t_p25,t_p75,gflops_median,gflops_best,rel_fro,max_abs,err_over_Ku,nonfinite,pass\n");
+  fprintf(csv, "method,threads,block,M,K,N,reps,t_min,t_median,t_mean,t_std,t_p25,t_p75,gflops_median,gflops_best,rel_fro,max_abs,err_over_Ku,nonfinite,pass,aux\n");
 
   // build shape list
   int shapes[96][3]; int ns = 0;
@@ -387,10 +425,12 @@ int main(int argc, char** argv) {
       int nt = k->parallel ? o.nthreads : 1;
       for (int ti = 0; ti < nt; ti++) {
         int thr = k->parallel ? o.threads[ti] : 1;
-        int nb = uses_block(k) ? o.nblocks : 1;
-        for (int bi = 0; bi < nb; bi++) {
-          int block = uses_block(k) ? o.blocks[bi] : 0;
-          run_case(csv, k, thr, block, M, K, N, A, B, C, R, &o);
+        int nb = k->f7 ? o.nkc : (k->f6 ? o.nblocks : 1);
+        int na = k->f7 ? o.nmc : 1;
+        for (int bi = 0; bi < nb; bi++) for (int ai = 0; ai < na; ai++) {
+          int block = k->f7 ? o.kcs[bi] : (k->f6 ? o.blocks[bi] : 0);
+          int aux = k->f7 ? o.mcs[ai] : 0;
+          run_case(csv, k, thr, block, aux, M, K, N, A, B, C, R, &o);
         }
       }
     }
