@@ -11,7 +11,7 @@ Everything is C (GCC, OpenMP, AVX2/FMA intrinsics), with a Python analysis pipel
 ## Headline results
 
 Measured on an HP Envy x360 (AMD Ryzen 5 4500U, 6 cores, 8 GB RAM), GCC 14.2, Windows, `float32`,
-median of repeated runs; full methodology and tables are in [Benchmark.md](Benchmark.md).
+median of repeated runs; full methodology and tables are in [docs/](docs/) (overview in [Benchmark.md](Benchmark.md)).
 
 | N | naive (1 thr) | blocked, auto-vectorised (1 thr) | `treg` 1 thr | `treg` 6 thr | `packed` 6 thr |
 |---|---|---|---|---|---|
@@ -53,17 +53,25 @@ GFLOPS. \* 1-thread `openmp` kernel used because naive was not run at this size.
 Matmul/
 ├── src/
 │   ├── matmul.h                 kernel prototypes
-│   ├── naive_matmul.c  trans_matmul.c
+│   ├── naive_matmul.c
+│   ├── trans_matmul.c
 │   ├── inc/                     RNG and helper headers
 │   └── kernels/                 blocked.c openmp.c simd.c packed.c treg.c
-├── bench.c                      benchmark + correctness driver (also `--selftest`)
-├── analyze.py                   correctness report, best-per-shape tables, meta checks
-├── paper_tables.py              ablation / speedup tables (CSV and LaTeX)
-├── matmul_plots.py              figures
+├── bench/
+│   └── bench.c                      benchmark + correctness driver (also `--selftest`)
+├── scripts/
+│   ├── analyze.py                   correctness report, best-per-shape tables, meta checks
+│   ├── matmul_plots.py              figures
+│   └── paper_tables.py              ablation / speedup tables (CSV and LaTeX)
 ├── results/                     bench.csv, meta.csv, correctness.csv (final run)
 ├── media/                       generated figures
 ├── archive/                     earlier tests, logs and experiments (superseded)
-├── Benchmark.md                 methodology, results, limitations
+├── docs/
+│   ├── METHODOLOGY.md           how the numbers were produced
+│   ├── RESULTS.md               tables, scaling, ablation, supported claims
+│   ├── KERNELS.md               what each kernel does
+│   └── LIMITATIONS.md           threats to validity and follow-ups
+├── Benchmark.md                 short overview of the results
 └── README.md
 ```
 
@@ -96,6 +104,6 @@ Results depend on CPU, cache sizes, power and temperature, so compare ratios, no
 
 One CPU, `float32` only, square matrices in the final run, no comparison with OpenBLAS/MKL yet. Thread scaling
 from 1 to 6 threads is about 4×, below the machine's measured FMA scaling; the cause has not been isolated.
-See [Benchmark.md](https://github.com/shivendrra/matmul-optimization/blob/main/docs/Benchmark.md) for details.
+See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for details.
 
 A research project by Shivendra.
