@@ -1,0 +1,27 @@
+key,value
+compiled,Nov 28 2026 12:06:37
+compiler,"14.2.0"
+build_flags,"-O3 -march=native -fopenmp -std=gnu11"
+git_hash,unknown
+cpu,"AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD"
+omp_max_threads,6
+omp_num_procs,6
+omp_proc_bind,"close"
+omp_places,"cores"
+build_macros,"AVX2 FMA OPENMP=201511 OPTIMIZE STDC=201112 "
+seed,42/1337
+timer,QueryPerformanceCounter
+peak_fma_gflops_t1,127.13
+triad_gbs_t1,16.37
+peak_fma_gflops_t2,252.51
+triad_gbs_t2,19.17
+peak_fma_gflops_t3,375.12
+triad_gbs_t3,19.29
+peak_fma_gflops_t4,492.69
+triad_gbs_t4,19.02
+peak_fma_gflops_t5,603.27
+triad_gbs_t5,18.56
+peak_fma_gflops_t6,687.57
+triad_gbs_t6,18.18
+peak_fma_gflops_t1_end,124.00
+peak_fma_gflops_t6_end,680.01

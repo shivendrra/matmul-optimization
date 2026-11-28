@@ -1,24 +1,27 @@
 key,value
-compiled,Nov 27 2026 11:34:34
-compiler,14.2.0
-build_flags,unknown
+compiled,Nov 27 2026 17:02:46
+compiler,"14.2.0"
+build_flags,"-O3 -march=native -fopenmp -std=gnu11"
 git_hash,unknown
-cpu,AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD
+cpu,"AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD"
 omp_max_threads,6
 omp_num_procs,6
-omp_proc_bind,close set OMP_PLACES=cores
-omp_places,unset
+omp_proc_bind,"close"
+omp_places,"cores"
+build_macros,"AVX2 FMA OPENMP=201511 OPTIMIZE STDC=201112 "
 seed,42/1337
 timer,QueryPerformanceCounter
-peak_fma_gflops_t1,77.16
-triad_gbs_t1,9.06
-peak_fma_gflops_t2,148.34
-triad_gbs_t2,10.79
-peak_fma_gflops_t3,216.07
-triad_gbs_t3,10.24
-peak_fma_gflops_t4,286.32
-triad_gbs_t4,10.96
-peak_fma_gflops_t5,362.76
-triad_gbs_t5,10.64
-peak_fma_gflops_t6,451.21
-triad_gbs_t6,11.20
+peak_fma_gflops_t1,127.24
+triad_gbs_t1,16.28
+peak_fma_gflops_t2,252.69
+triad_gbs_t2,19.06
+peak_fma_gflops_t3,378.24
+triad_gbs_t3,19.01
+peak_fma_gflops_t4,499.67
+triad_gbs_t4,18.99
+peak_fma_gflops_t5,623.82
+triad_gbs_t5,18.75
+peak_fma_gflops_t6,716.04
+triad_gbs_t6,18.30
+peak_fma_gflops_t1_end,106.03
+peak_fma_gflops_t6_end,564.98
