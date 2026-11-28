@@ -1,12 +1,14 @@
 // bench.c - reproducible benchmark + correctness harness for the matmul kernels
 //
-// Build:
-// gcc -O3 -march=native -fopenmp -std=gnu11 -o bench bench.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c src/kernels/packed.c -lm
+// Build (run from project root, same layout as your debug.c):
+//   gcc -O3 -march=native -fopenmp -std=gnu11 -o bench bench.c src/naive_matmul.c src/trans_matmul.c src/kernels/blocked.c src/kernels/openmp.c src/kernels/simd.c src/kernels/packed.c src/kernels/treg.c -lm
 //   (optional OpenBLAS reference: add -DUSE_BLAS -lopenblas)
 //
 // Examples:
 //   bench --selftest
-//   bench --sizes 256,512,1000,1024,1025,2048 --blocks 16,32,64,128 --threads 1,2,4,6 --rect \
+//   set OMP_PROC_BIND=close
+//   set OMP_PLACES=cores
+//   bench --sizes 256,512,1000,1024,1025,2048 --blocks 16,32,64,128 --threads 1,2,4,6 --rect
 //         --git <hash> --flags "-O3 -march=native -fopenmp -std=gnu11"
 //
 // Outputs: results/meta.csv (system info, measured FMA peak, memory bandwidth)
@@ -55,6 +57,7 @@ extern void openblas_set_num_threads(int);
 void hybrid_parallel_matmul_impl(float*, float*, float*, int*, int*, int);
 void hybrid_transposed_matmul_impl(float*, float*, float*, int*, int*, int);
 void packed_matmul_impl(float*, float*, float*, int*, int*, int, int);
+void treg_matmul_impl(float*, float*, float*, int*, int*, int, int);
 
 typedef void (*fn5)(float*, float*, float*, int*, int*);
 typedef void (*fn6)(float*, float*, float*, int*, int*, int);
@@ -89,6 +92,7 @@ static const Kernel KERNELS[] = {
   {"blocked_transpose",             blocked_transpose_matmul,      NULL, 0, INT_MAX},
   {"hybrid_transposed",             NULL, hybrid_transposed_matmul_impl, 1, INT_MAX},
   {"packed",                        NULL, NULL,                    1, INT_MAX, packed_matmul_impl},
+  {"treg",                          NULL, NULL,                    1, INT_MAX, treg_matmul_impl},
 #ifdef USE_BLAS
   {"openblas",                      blas_wrap,                     NULL, 1, INT_MAX},
 #endif
@@ -102,10 +106,11 @@ typedef struct {
   int rect;
   int blocks[16]; int nblocks;
   int kcs[16]; int nkc; int mcs[16]; int nmc;   // packed kernel sweep
+  int tkcs[16]; int ntkc; int tmcs[16]; int ntmc;   // treg-specific sweep (its optimum differs from packed's)
   int threads[16]; int nthreads;
   int warmup, minreps, maxreps; double mintime, maxtime, minsample;
   int full, noref, nopeak, selftest;
-  const char* out; const char* git; const char* flags; const char* only;
+  const char* out; const char* meta; const char* git; const char* flags; const char* only;
 } Opts;
 
 static int parse_list(const char* s, int* out, int max) {
@@ -161,8 +166,7 @@ static void set_threads(int t) {
 #endif
 }
 
-static void run_case(FILE* csv, const Kernel* k, int threads, int block, int aux, int M, int K, int N,
-                     float* A, float* B, float* C, const double* ref, const Opts* o) {
+static void run_case(FILE* csv, const Kernel* k, int threads, int block, int aux, int M, int K, int N, float* A, float* B, float* C, const double* ref, const Opts* o) {
   int sa[2] = {M, K}, sb[2] = {K, N};
   size_t MN = (size_t)M * N;
   set_threads(threads);
@@ -282,27 +286,49 @@ static void cpu_name(char* buf, size_t len) {
 }
 
 static void write_meta(const Opts* o) {
-  FILE* m = fopen("results/meta.csv", "w");
-  if (!m) { fprintf(stderr, "cannot write results/meta.csv\n"); return; }
+  FILE* m = fopen(o->meta, "w");
+  if (!m) { fprintf(stderr, "cannot write %s\n", o->meta); return; }
   char cpu[256]; cpu_name(cpu, sizeof cpu);
   const char* pb = getenv("OMP_PROC_BIND"); const char* pl = getenv("OMP_PLACES");
   fprintf(m, "key,value\n");
   fprintf(m, "compiled,%s %s\n", __DATE__, __TIME__);
-  fprintf(m, "compiler,%s\n", __VERSION__);
-  fprintf(m, "build_flags,%s\n", o->flags ? o->flags : "unknown");
+  fprintf(m, "compiler,\"%s\"\n", __VERSION__);
+  fprintf(m, "build_flags,\"%s\"\n", o->flags ? o->flags : "unknown");
   fprintf(m, "git_hash,%s\n", o->git ? o->git : "unknown");
-  fprintf(m, "cpu,%s\n", cpu);
+  fprintf(m, "cpu,\"%s\"\n", cpu);
   fprintf(m, "omp_max_threads,%d\n", omp_get_max_threads());
   fprintf(m, "omp_num_procs,%d\n", omp_get_num_procs());
-  fprintf(m, "omp_proc_bind,%s\n", pb ? pb : "unset");
-  fprintf(m, "omp_places,%s\n", pl ? pl : "unset");
+  fprintf(m, "omp_proc_bind,\"%s\"\n", pb ? pb : "unset");
+  fprintf(m, "omp_places,\"%s\"\n", pl ? pl : "unset");
+  // compile-time facts recorded automatically (works even when --flags is forgotten)
+  fprintf(m, "build_macros,\"");
+#ifdef __AVX2__
+  fprintf(m, "AVX2 ");
+#endif
+#ifdef __FMA__
+  fprintf(m, "FMA ");
+#endif
+#ifdef _OPENMP
+  fprintf(m, "OPENMP=%d ", _OPENMP);
+#endif
+#ifdef __OPTIMIZE__
+  fprintf(m, "OPTIMIZE ");
+#endif
+#ifdef __FAST_MATH__
+  fprintf(m, "FAST_MATH ");
+#endif
+#ifdef __STDC_VERSION__
+  fprintf(m, "STDC=%ld ", (long)__STDC_VERSION__);
+#endif
+  fprintf(m, "\"\n");
   fprintf(m, "seed,42/1337\n");
   fprintf(m, "timer,%s\n", TIMER_NAME);
   if (!o->nopeak) {
     int maxt = omp_get_max_threads();
     printf("Measuring FMA peak and memory bandwidth...\n");
     for (int t = 1; t <= maxt; t++) {
-      double p = peak_fma_gflops(t), bw = triad_gbs(t);
+      double p = 0, bw = 0;
+      for (int r = 0; r < 3; r++) { double x = peak_fma_gflops(t); if (x > p) p = x; double y = triad_gbs(t); if (y > bw) bw = y; }   // best of 3: clocks ramp/throttle
       fprintf(m, "peak_fma_gflops_t%d,%.2f\n", t, p);
       fprintf(m, "triad_gbs_t%d,%.2f\n", t, bw);
       printf("  threads=%d  FMA peak %.1f GFLOPS   triad %.1f GB/s\n", t, p, bw);
@@ -351,7 +377,7 @@ static int selftest(void) {
 int main(int argc, char** argv) {
   Opts o; memset(&o, 0, sizeof o);
   o.warmup = 2; o.minreps = 5; o.maxreps = 30; o.mintime = 0.5; o.maxtime = 60; o.minsample = 0.01;
-  o.out = "results/bench.csv";
+  o.out = "results/bench.csv"; o.meta = "results/meta.csv";
   int dflt_sizes[] = {127, 256, 511, 512, 1000, 1024, 1025, 2048, 3072};
   int dflt_blocks[] = {8, 16, 32, 64, 128};
   for (int i = 1; i < argc; i++) {
@@ -359,6 +385,8 @@ int main(int argc, char** argv) {
     if (!strcmp(a, "--sizes")) { o.nsizes = parse_list(v, o.sizes, 32); i++; }
     else if (!strcmp(a, "--blocks")) { o.nblocks = parse_list(v, o.blocks, 16); i++; }
     else if (!strcmp(a, "--kc")) { o.nkc = parse_list(v, o.kcs, 16); i++; }
+    else if (!strcmp(a, "--treg-kc")) { o.ntkc = parse_list(v, o.tkcs, 16); i++; }
+    else if (!strcmp(a, "--treg-mc")) { o.ntmc = parse_list(v, o.tmcs, 16); i++; }
     else if (!strcmp(a, "--mc")) { o.nmc = parse_list(v, o.mcs, 16); i++; }
     else if (!strcmp(a, "--threads")) { o.nthreads = parse_list(v, o.threads, 16); i++; }
     else if (!strcmp(a, "--shape")) { int t[3]; if (parse_list(v, t, 3) == 3 || sscanf(v, "%dx%dx%d", &t[0], &t[1], &t[2]) == 3) { memcpy(o.shapes[o.nshapes++], t, sizeof t); } i++; }
@@ -369,6 +397,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(a, "--minsample")) { o.minsample = atof(v); i++; }
     else if (!strcmp(a, "--maxtime")) { o.maxtime = atof(v); i++; }
     else if (!strcmp(a, "--out")) { o.out = v; i++; }
+    else if (!strcmp(a, "--meta")) { o.meta = v; i++; }
     else if (!strcmp(a, "--git")) { o.git = v; i++; }
     else if (!strcmp(a, "--flags")) { o.flags = v; i++; }
     else if (!strcmp(a, "--only")) { o.only = v; i++; }
@@ -425,11 +454,13 @@ int main(int argc, char** argv) {
       int nt = k->parallel ? o.nthreads : 1;
       for (int ti = 0; ti < nt; ti++) {
         int thr = k->parallel ? o.threads[ti] : 1;
-        int nb = k->f7 ? o.nkc : (k->f6 ? o.nblocks : 1);
-        int na = k->f7 ? o.nmc : 1;
+        int is_treg = k->f7 && !strcmp(k->name, "treg") && o.ntkc && o.ntmc;
+        const int* kl = is_treg ? o.tkcs : o.kcs; const int* ml = is_treg ? o.tmcs : o.mcs;
+        int nb = k->f7 ? (is_treg ? o.ntkc : o.nkc) : (k->f6 ? o.nblocks : 1);
+        int na = k->f7 ? (is_treg ? o.ntmc : o.nmc) : 1;
         for (int bi = 0; bi < nb; bi++) for (int ai = 0; ai < na; ai++) {
-          int block = k->f7 ? o.kcs[bi] : (k->f6 ? o.blocks[bi] : 0);
-          int aux = k->f7 ? o.mcs[ai] : 0;
+          int block = k->f7 ? kl[bi] : (k->f6 ? o.blocks[bi] : 0);
+          int aux = k->f7 ? ml[ai] : 0;
           run_case(csv, k, thr, block, aux, M, K, N, A, B, C, R, &o);
         }
       }
@@ -437,6 +468,17 @@ int main(int argc, char** argv) {
     aligned_free(A); aligned_free(B); aligned_free(C); aligned_free(BT); free(R);
   }
   fclose(csv);
-  printf("\nDone. Results in %s and results/meta.csv\n", o.out);
+  if (!o.nopeak) {   // re-measure ceilings after the sweep (sustained clocks / thermal state); analyze.py uses the max
+    FILE* m = fopen(o.meta, "a");
+    if (m) {
+      int mx = omp_get_max_threads();
+      for (int t = 1; t <= mx; t += (mx > 1 ? mx - 1 : 1)) {
+        double p = 0; for (int r = 0; r < 3; r++) { double x = peak_fma_gflops(t); if (x > p) p = x; }
+        fprintf(m, "peak_fma_gflops_t%d_end,%.2f\n", t, p);
+      }
+      fclose(m);
+    }
+  }
+  printf("\nDone. Results in %s and %s\n", o.out, o.meta);
   return 0;
 }

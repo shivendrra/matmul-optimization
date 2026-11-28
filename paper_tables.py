@@ -58,12 +58,14 @@ for n in sizes:
   base = best("naive", 1, n); star = ""
   if base is None:
     base = best("openmp", 1, n); star = "*"
+  bb = best("blocked", 1, n)
   for m, thr, label in LADDER:
     r = best(m, thr, n)
-    if r is None or base is None: continue
-    sp = base.t_median / r.t_median
-    err = sp * np.sqrt(base.cv ** 2 + r.cv ** 2)
-    rows.append(dict(N=n, rung=label, method=m, threads=maxthr if thr == "max" else thr, block=int(r.block), aux=int(r.aux) if "aux" in r else 0, gflops=r.gflops_median, t_ms=r.t_median * 1e3, speedup_vs_naive=sp, speedup_err=err, baseline="naive" if not star else "openmp(1thr)*"))
+    if r is None: continue
+    sp = base.t_median / r.t_median if base is not None else np.nan
+    err = sp * np.sqrt(base.cv ** 2 + r.cv ** 2) if base is not None else np.nan
+    spb = bb.t_median / r.t_median if bb is not None else np.nan
+    rows.append(dict(N=n, rung=label, method=m, threads=maxthr if thr == "max" else thr, block=int(r.block), aux=int(r.aux) if "aux" in r else 0, gflops=r.gflops_median, t_ms=r.t_median * 1e3, speedup_vs_naive=sp, speedup_err=err, speedup_vs_blocked=spb, baseline=("none" if base is None else ("naive" if not star else "openmp(1thr)*"))))
 A = pd.DataFrame(rows)
 A.to_csv(R / "ablation.csv", index=False)
 
@@ -74,9 +76,12 @@ def tex(t):
   return "\n".join(lines + ["\\bottomrule", "\\end{tabular}"])
 
 P = A.copy()
-P["cell"] = P.apply(lambda r: f"{r.gflops:.1f} ({r.speedup_vs_naive:.0f}$\\times$)" + ("*" if r.baseline.endswith("*") else ""), axis=1)
+P["cell"] = P.apply(lambda r: f"{r.gflops:.1f}" if r.baseline == "none" else f"{r.gflops:.1f} ({r.speedup_vs_naive:.0f}$\\times$)" + ("*" if r.baseline.endswith("*") else ""), axis=1)
+P["cell_b"] = P.apply(lambda r: f"{r.gflops:.1f} ({r.speedup_vs_blocked:.1f}$\\times$)", axis=1)
 piv = P.pivot_table(index="rung", columns="N", values="cell", aggfunc="first").reindex([l for _, _, l in LADDER if l in set(P.rung)])
 (R / "ablation.tex").write_text(tex(piv.reset_index()))
+piv_b = P.pivot_table(index="rung", columns="N", values="cell_b", aggfunc="first").reindex([l for _, _, l in LADDER if l in set(P.rung)])
+(R / "ablation_vs_blocked.tex").write_text(tex(piv_b.reset_index()))
 print("GFLOPS (speedup vs naive; '*' = baseline is 1-thread openmp where naive was skipped):\n")
 print(piv.to_string())
 
@@ -89,6 +94,8 @@ for n in sizes:
     r = best("hybrid_transposed", t, n)
     if r is not None: ov.append(dict(N=n, threads=t, transpose_ms=pr.t_median.iloc[0] * 1e3, kernel_ms=r.t_median * 1e3, transpose_pct=100 * pr.t_median.iloc[0] / r.t_median))
 O = pd.DataFrame(ov); O.to_csv(R / "transpose_overhead.csv", index=False)
+print("\nGFLOPS (speedup vs single-thread blocked ikj with compiler auto-vectorisation; available at every size):\n")
+print(piv_b.to_string())
 print("\nSerial B^T copy as % of hybrid_transposed runtime:\n", O.round(1).to_string(index=False))
 
 # figure

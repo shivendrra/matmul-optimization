@@ -19,7 +19,7 @@
 #include "../matmul.h"
 
 #ifndef TR_KC
-#define TR_KC 512
+#define TR_KC 1024
 #endif
 #ifndef TR_MC
 #define TR_MC 48
@@ -37,6 +37,12 @@ static inline float hsum8(__m256 v) {
   __m128 s = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
   s = _mm_hadd_ps(s, s); s = _mm_hadd_ps(s, s);
   return _mm_cvtss_f32(s);
+}
+
+// horizontal sums of three accumulators at once: 5 shuffles/adds instead of 12 -> r = [sum(c0), sum(c1), sum(c2), sum(c2)]
+static inline __m128 hsum3(__m256 c0, __m256 c1, __m256 c2) {
+  __m256 t = _mm256_hadd_ps(_mm256_hadd_ps(c0, c1), _mm256_hadd_ps(c2, c2));
+  return _mm_add_ps(_mm256_castps256_ps128(t), _mm256_extractf128_ps(t, 1));
 }
 
 static inline float dot_k(const float* x, const float* y, int kc) {   // edge helper (single chain, rarely used)
@@ -63,8 +69,11 @@ static inline void tile_4x3(const float* A, int lda, const float* BT, int ldb, i
     __m256 y0 = _mm256_loadu_ps(b0 + k), y1 = _mm256_loadu_ps(b1 + k), y2 = _mm256_loadu_ps(b2 + k);
     TR_ROW(a0, c00, c01, c02) TR_ROW(a1, c10, c11, c12) TR_ROW(a2, c20, c21, c22) TR_ROW(a3, c30, c31, c32)
   }
-  float t[12] = {hsum8(c00), hsum8(c01), hsum8(c02), hsum8(c10), hsum8(c11), hsum8(c12),
-                 hsum8(c20), hsum8(c21), hsum8(c22), hsum8(c30), hsum8(c31), hsum8(c32)};
+  float t[16];   // 4 rows x 3 sums; each 4-float store spills one slot into the next row, which is overwritten after
+  _mm_storeu_ps(t + 0, hsum3(c00, c01, c02));
+  _mm_storeu_ps(t + 3, hsum3(c10, c11, c12));
+  _mm_storeu_ps(t + 6, hsum3(c20, c21, c22));
+  _mm_storeu_ps(t + 9, hsum3(c30, c31, c32));
   for (; k < kc; k++) {
     const float* ar[4] = {a0, a1, a2, a3}; const float* br[3] = {b0, b1, b2};
     for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) t[i * 3 + j] += ar[i][k] * br[j][k];
