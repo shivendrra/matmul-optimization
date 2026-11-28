@@ -3,18 +3,18 @@
 rung & 1000 & 1024 & 2048 \\
 \midrule
 naive (ijk) & 2.5 (1$\times$) & 0.3 (1$\times$) &  \\
-+ B$^T$ layout (scalar) & 2.7 (1$\times$) & 2.7 (8$\times$) & 2.6 (7$\times$)* \\
-+ AVX2/FMA dot product & 14.7 (6$\times$) & 13.7 (41$\times$) & 9.1 (25$\times$)* \\
-+ k-blocking & 21.0 (8$\times$) & 17.9 (54$\times$) & 17.0 (47$\times$)* \\
-hybrid\_transposed, 1 thr & 14.9 (6$\times$) & 14.2 (43$\times$) & 12.8 (36$\times$)* \\
-B$^T$ + 4x3 register tile, 1 thr & 71.0 (28$\times$) & 57.8 (175$\times$) & 64.9 (181$\times$)* \\
-hybrid\_transposed, all thr & 65.0 (26$\times$) & 55.0 (167$\times$) & 49.2 (137$\times$)* \\
-B$^T$ + 4x3 register tile, all thr & 256.4 (103$\times$) & 211.9 (642$\times$) & 237.9 (663$\times$)* \\
-[std layout] AVX2 broadcast & 12.7 (5$\times$) & 2.8 (8$\times$) & 2.5 (7$\times$)* \\
-[std layout] blocked ikj (auto-vec) & 26.3 (11$\times$) & 18.9 (57$\times$) & 17.6 (49$\times$)* \\
-[std layout] hybrid, 1 thr & 23.8 (10$\times$) & 7.3 (22$\times$) & 6.8 (19$\times$)* \\
-[std layout] hybrid, all thr & 107.0 (43$\times$) & 34.0 (103$\times$) & 27.9 (78$\times$)* \\
-packed (BLIS-style), 1 thr & 80.7 (32$\times$) & 91.6 (278$\times$) & 91.0 (254$\times$)* \\
-packed (BLIS-style), all thr & 354.8 (142$\times$) & 346.6 (1050$\times$) & 373.6 (1041$\times$)* \\
++ B$^T$ layout (scalar) & 2.7 (1$\times$) & 2.6 (8$\times$) & 2.6 (8$\times$)* \\
++ AVX2/FMA dot product & 14.7 (6$\times$) & 11.8 (36$\times$) & 9.1 (27$\times$)* \\
++ k-blocking & 21.5 (9$\times$) & 16.5 (50$\times$) & 17.3 (52$\times$)* \\
+hybrid\_transposed, 1 thr & 14.8 (6$\times$) & 13.7 (41$\times$) & 12.8 (38$\times$)* \\
+B$^T$ + 4x3 register tile, 1 thr & 75.1 (30$\times$) & 60.6 (183$\times$) & 70.8 (211$\times$)* \\
+hybrid\_transposed, all thr & 72.4 (29$\times$) & 55.9 (169$\times$) & 52.2 (155$\times$)* \\
+B$^T$ + 4x3 register tile, all thr & 285.0 (116$\times$) & 259.7 (786$\times$) & 296.2 (882$\times$)* \\
+[std layout] AVX2 broadcast & 12.6 (5$\times$) & 2.8 (8$\times$) & 2.4 (7$\times$)* \\
+[std layout] blocked ikj (auto-vec) & 26.4 (11$\times$) & 17.4 (53$\times$) & 18.6 (55$\times$)* \\
+[std layout] hybrid, 1 thr & 23.3 (9$\times$) & 6.8 (20$\times$) & 6.8 (20$\times$)* \\
+[std layout] hybrid, all thr & 120.3 (49$\times$) & 35.0 (106$\times$) & 32.4 (97$\times$)* \\
+packed (BLIS-style), 1 thr & 87.8 (36$\times$) & 84.4 (255$\times$) & 95.5 (284$\times$)* \\
+packed (BLIS-style), all thr & 373.6 (152$\times$) & 365.1 (1105$\times$) & 402.2 (1197$\times$)* \\
 \bottomrule
 \end{tabular}

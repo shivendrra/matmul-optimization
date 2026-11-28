@@ -1,5 +1,5 @@
 key,value
-compiled,Nov 27 2026 17:02:46
+compiled,Nov 28 2026 12:06:37
 compiler,"14.2.0"
 build_flags,"-O3 -march=native -fopenmp -std=gnu11"
 git_hash,unknown
@@ -11,17 +11,17 @@ omp_places,"cores"
 build_macros,"AVX2 FMA OPENMP=201511 OPTIMIZE STDC=201112 "
 seed,42/1337
 timer,QueryPerformanceCounter
-peak_fma_gflops_t1,127.24
-triad_gbs_t1,16.28
-peak_fma_gflops_t2,252.69
-triad_gbs_t2,19.06
-peak_fma_gflops_t3,378.24
-triad_gbs_t3,19.01
-peak_fma_gflops_t4,499.67
-triad_gbs_t4,18.99
-peak_fma_gflops_t5,623.82
-triad_gbs_t5,18.75
-peak_fma_gflops_t6,716.04
-triad_gbs_t6,18.30
-peak_fma_gflops_t1_end,106.03
-peak_fma_gflops_t6_end,564.98
+peak_fma_gflops_t1,127.12
+triad_gbs_t1,16.37
+peak_fma_gflops_t2,250.31
+triad_gbs_t2,19.42
+peak_fma_gflops_t3,374.55
+triad_gbs_t3,19.15
+peak_fma_gflops_t4,495.04
+triad_gbs_t4,19.10
+peak_fma_gflops_t5,607.92
+triad_gbs_t5,18.62
+peak_fma_gflops_t6,704.51
+triad_gbs_t6,18.20
+peak_fma_gflops_t1_end,122.95
+peak_fma_gflops_t6_end,664.26

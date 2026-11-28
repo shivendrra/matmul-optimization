@@ -1,0 +1,20 @@
+\begin{tabular}{lrrr}
+\toprule
+rung & 1000 & 1024 & 2048 \\
+\midrule
+naive (ijk) & 2.5 (0.1$\times$) & 0.3 (0.0$\times$) &  \\
++ B$^T$ layout (scalar) & 2.7 (0.1$\times$) & 2.6 (0.1$\times$) & 2.6 (0.1$\times$) \\
++ AVX2/FMA dot product & 14.7 (0.6$\times$) & 11.8 (0.7$\times$) & 9.1 (0.5$\times$) \\
++ k-blocking & 21.5 (0.8$\times$) & 16.5 (0.9$\times$) & 17.3 (0.9$\times$) \\
+hybrid\_transposed, 1 thr & 14.8 (0.6$\times$) & 13.7 (0.8$\times$) & 12.8 (0.7$\times$) \\
+B$^T$ + 4x3 register tile, 1 thr & 75.1 (2.8$\times$) & 60.6 (3.5$\times$) & 70.8 (3.8$\times$) \\
+hybrid\_transposed, all thr & 72.4 (2.7$\times$) & 55.9 (3.2$\times$) & 52.2 (2.8$\times$) \\
+B$^T$ + 4x3 register tile, all thr & 285.0 (10.8$\times$) & 259.7 (15.0$\times$) & 296.2 (15.9$\times$) \\
+[std layout] AVX2 broadcast & 12.6 (0.5$\times$) & 2.8 (0.2$\times$) & 2.4 (0.1$\times$) \\
+[std layout] blocked ikj (auto-vec) & 26.4 (1.0$\times$) & 17.4 (1.0$\times$) & 18.6 (1.0$\times$) \\
+[std layout] hybrid, 1 thr & 23.3 (0.9$\times$) & 6.8 (0.4$\times$) & 6.8 (0.4$\times$) \\
+[std layout] hybrid, all thr & 120.3 (4.6$\times$) & 35.0 (2.0$\times$) & 32.4 (1.7$\times$) \\
+packed (BLIS-style), 1 thr & 87.8 (3.3$\times$) & 84.4 (4.9$\times$) & 95.5 (5.1$\times$) \\
+packed (BLIS-style), all thr & 373.6 (14.1$\times$) & 365.1 (21.0$\times$) & 402.2 (21.6$\times$) \\
+\bottomrule
+\end{tabular}
